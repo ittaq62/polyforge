@@ -35,7 +35,9 @@ Tout tourne sur ta carte graphique : pas d'abonnement, pas de crédits, pas d'en
 - **Texte → 3D** : ton prompt est traduit et enrichi par une IA locale (le prompt final reste visible et
   modifiable), puis plusieurs images candidates sont générées. Tu choisis celle qui te plaît (ou tu en demandes
   d'autres), puis le modèle 3D est généré à partir d'elle. Le bouton « Tout générer d'un coup » choisit
-  automatiquement la meilleure image.
+  automatiquement la meilleure image. Un long cahier des charges (plusieurs phrases, une liste) est condensé
+  en une description fidèle qui garde chaque élément visible. L'IA n'ajoute jamais d'usure, de poussière ou de
+  rouille que tu n'as pas demandées : elles finissent en taches et en grain sur le modèle 3D.
 - **Image → 3D** : glisse une photo ou un dessin. L'option « nettoyer l'image » la redessine proprement
   (fond blanc, objet entier) avant la 3D.
 - **Scène → kit d'objets** : « la forge d'un forgeron médiéval » devient un kit de plusieurs objets séparés
@@ -46,6 +48,14 @@ Tout tourne sur ta carte graphique : pas d'abonnement, pas de crédits, pas d'en
 - **Styles** : réaliste, stylisé, cartoon, anime, low-poly, voxel, figurine, argile, sci-fi, fantasy.
 - **Retexturer** : « rouillé et abîmé », « en or », « version hiver »... la forme est conservée, seules
   les textures changent.
+- **Surfaces lisses** : chaque modèle est lissé à la fin de la génération. Les petites ondulations qui donnent
+  un aspect granuleux sous la lumière disparaissent ; les arêtes vives, les entrées d'air et les textures
+  restent (les plis très fins s'adoucissent un peu en « Moyen » et « Fort »). En « Auto », le lissage est
+  moyen pour les véhicules, bâtiments, meubles, armes et objets, et léger pour les personnages, créatures et
+  éléments naturels, dont le relief est souvent un vrai détail. Le niveau se règle dans « Réglages avancés ».
+  Pour un modèle déjà créé, « Lisser la surface » le reconstruit avec un autre niveau, sans le régénérer
+  (de 1 à 5 min selon la qualité ; pas pour un kit ni un modèle retexturé). L'ancienne version est gardée
+  dans `history/`, et les versions optimisées sont à refaire.
 - **Versions optimisées (LOD)** : même objet avec moins de triangles et des textures plus petites,
   pour le jeu.
 - **Rig + animations** : squelette humanoïde automatique (noms du mannequin Unreal : `pelvis`, `spine_01`,
@@ -77,11 +87,16 @@ tient (le reste passe par la RAM, plus lentement). Pour aller plus vite :
 - **Verre, flammes, fumée** : les modèles sont opaques. Un verre transparent devient une surface claire
   et ce qui se trouve derrière (la flamme d'une lanterne, le liquide d'une bouteille) n'est pas reproduit.
   Pour une flamme visible, ajoute-la dans ton moteur de jeu (particules, lumière).
+- **Reflets de l'image de référence** : un reflet très marqué sur la photo (carrosserie noire brillante, chrome)
+  peut rester peint en clair sur le modèle 3D. Parmi les images proposées, choisis celle aux reflets les plus doux.
 - **Capes, robes longues** : voir « Rig + animations » plus haut.
 - **Personnages** : le rig automatique vise les humanoïdes (deux bras, deux jambes). Les créatures à
   quatre pattes, ailes ou queues sont bien générées en 3D, mais leur rig automatique n'est pas fiable.
 
 ## Exports
+
+Dans l'interface, choisis le format dans la carte « Exporter » puis clique sur « Exporter » : le studio retient
+ton dernier choix. Les fichiers apparaissent juste en dessous, les exports précédents restent dans une liste repliée.
 
 | Cible | Fichiers | Dans le moteur |
 |---|---|---|

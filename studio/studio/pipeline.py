@@ -30,6 +30,7 @@ class Studio:
         reg("image_to_3d", self.job_image_to_3d, "gpu")
         reg("retexture", self.job_retexture, "gpu")
         reg("lod", self.job_lod, "gpu")
+        reg("smooth", self.job_smooth, "gpu")
         reg("export", self.job_export, "cpu")
         reg("rig", self.job_rig, "cpu")
         reg("kit", self.job_kit, "gpu")
@@ -90,7 +91,7 @@ class Studio:
                 res = self._gpu(job, "llm", {"system": prompts.SYSTEM,
                                              "user": prompts.build_llm_request(prompt, style)},
                                 lo, hi, "Compréhension et traduction du prompt")
-                analysis = prompts.parse_llm_json(res.get("text", ""))
+                analysis = prompts.parse_llm_json(res.get("text", ""), prompt)
                 if analysis is None:
                     job.log("Réponse du LLM illisible, prompt utilisé tel quel : " + res.get("text", "")[:300])
                     analysis = prompts.fallback_analysis(prompt)
@@ -119,6 +120,14 @@ class Studio:
         q = dict(config.QUALITY_PRESETS.get(name or config.DEFAULT_QUALITY, config.QUALITY_PRESETS["standard"]))
         q["key"] = name if name in config.QUALITY_PRESETS else config.DEFAULT_QUALITY
         return q
+
+    @staticmethod
+    def _smooth_level(asset: dict, requested: str | None) -> str:
+        """Surface smoothing level: the one asked for, else chosen from the kind of object ("auto")."""
+        if requested in config.SMOOTH_LEVELS:
+            return requested
+        category = (asset.get("analysis") or {}).get("category", "other")
+        return config.SMOOTH_AUTO.get(category, config.SMOOTH_AUTO_DEFAULT)
 
     def public(self, asset_id: str) -> dict:
         return self.lib.public(self.lib.load(asset_id))
@@ -176,10 +185,11 @@ class Studio:
     # ================================================================== 3D model
     def _build_model(self, job: Job, asset_id: str, variant: int | None, quality: str | None, seed,
                      lo: float = 0.0, hi: float = 1.0, size_m: float | None = None, source_image: str | None = None,
-                     label: str = "Génération du modèle 3D"):
+                     label: str = "Génération du modèle 3D", smooth: str | None = None):
         asset = self.lib.load(asset_id)
         d = self.lib.dir(asset_id)
         q = self._quality(quality)
+        smooth = self._smooth_level(asset, smooth)
         seed = self._seed(seed)
         if source_image is None:
             if not asset.get("variants"):
@@ -220,6 +230,7 @@ class Studio:
                 "steps": q["steps"],
                 "faces": q["faces"],
                 "texture": q["texture"],
+                "smooth": smooth,
             }, *span(0.04, 0.9), label)
             fin = self._blender(job, "finalize.py", {
                 "input_glb": str(d / "raw.glb"),
@@ -243,6 +254,7 @@ class Studio:
             "seed": seed,
             "texture": q["texture"],
             "faces_target": q["faces"],
+            "smooth": smooth,
             "triangles": fin.get("triangles"),
             "vertices": fin.get("vertices"),
             "dimensions_m": fin.get("dimensions_m"),
@@ -261,7 +273,7 @@ class Studio:
         p = job.params
         job.asset_id = p["asset_id"]
         self._build_model(job, p["asset_id"], p.get("variant"), p.get("quality"), p.get("seed"),
-                          size_m=p.get("size_m"))
+                          size_m=p.get("size_m"), smooth=p.get("smooth"))
         self._auto_exports(job, p)
         return {"asset": self.public(p["asset_id"])}
 
@@ -306,7 +318,8 @@ class Studio:
         self._make_variants(job, asset, n, self._seed(p.get("seed")), 0.06, 0.2)
         asset = self.lib.load(asset["id"])
         idx = self._pick_variant(job, asset, 0.2, 0.24)
-        self._build_model(job, asset["id"], idx, p.get("quality"), p.get("seed"), lo=0.24, hi=0.95)
+        self._build_model(job, asset["id"], idx, p.get("quality"), p.get("seed"), lo=0.24, hi=0.95,
+                          smooth=p.get("smooth"))
         self._auto_exports(job, p, 0.95, 1.0)
         return {"asset": self.public(asset["id"])}
 
@@ -338,7 +351,7 @@ class Studio:
             asset["chosen_variant"] = len(asset["variants"]) - 1
             self.lib.save(asset)
         self._build_model(job, asset["id"], asset["chosen_variant"], p.get("quality"), p.get("seed"),
-                          lo=0.15 if p.get("cleanup") else 0.0, hi=0.95)
+                          lo=0.15 if p.get("cleanup") else 0.0, hi=0.95, smooth=p.get("smooth"))
         self._auto_exports(job, p, 0.95, 1.0)
         return {"asset": self.public(asset["id"])}
 
@@ -425,7 +438,8 @@ class Studio:
         texture = int(p.get("texture") or 1024)
         raw = f"raw_lod_{faces}.glb"
         self._gpu(job, "extract", {"latent_path": str(d / asset["model"]["latent"]), "out_glb": str(d / raw),
-                                   "faces": faces, "texture": texture}, 0.0, 0.85,
+                                   "faces": faces, "texture": texture,
+                                   "smooth": asset["model"].get("smooth", "none")}, 0.0, 0.85,
                   f"Maillage optimisé ({faces} faces, textures {texture}px)")
         out = f"lod_{faces}.glb"
         fin = self._blender(job, "finalize.py", {
@@ -441,6 +455,81 @@ class Studio:
         asset["lods"] = lods
         self.lib.save(asset)
         return {"asset": self.public(aid), "lod": out}
+
+    # ================================================================== surface smoothing
+    def job_smooth(self, job: Job):
+        """Rebuild the model from its saved latent with another surface smoothing level (same shape, same
+        textures, smoother surface): fixes models made before smoothing existed without regenerating them."""
+        p = job.params
+        aid = p["asset_id"]
+        job.asset_id = aid
+        level = p.get("level") or "medium"
+        if level not in config.SMOOTH_LEVELS:
+            raise RuntimeError(f"Niveau de lissage inconnu : {level}")
+        asset = self.lib.load(aid)
+        m = asset.get("model")
+        if not m:
+            raise RuntimeError("Aucun modèle 3D à lisser.")
+        if asset.get("kind") == "kit":
+            raise RuntimeError("Lisse plutôt chaque objet du kit séparément.")
+        if m.get("retextured"):
+            raise RuntimeError("Le lissage se calcule sur la texture d'origine : lisse la surface avant de retexturer "
+                               "(ou régénère le 3D).")
+        d = self.lib.dir(aid)
+        if not m.get("latent") or not (d / m["latent"]).exists():
+            raise RuntimeError("Données de génération introuvables (latent.npz) : régénère le modèle 3D.")
+        q = self._quality(m.get("quality"))
+        faces = int(m.get("faces_target") or q["faces"])
+        texture = int(m.get("texture") or q["texture"])
+        tmp_raw, tmp_model, tmp_thumb = "raw_smooth_tmp.glb", "model_smooth_tmp.glb", "thumb_smooth_tmp.png"
+        old_rig = asset.get("rig")
+        try:
+            self._gpu(job, "extract", {"latent_path": str(d / m["latent"]), "out_glb": str(d / tmp_raw),
+                                       "faces": faces, "texture": texture, "smooth": level}, 0.0, 0.85,
+                      f"Lissage de la surface ({config.SMOOTH_LEVELS[level].lower()})")
+            fin = self._blender(job, "finalize.py", {
+                "input_glb": str(d / tmp_raw), "output_glb": str(d / tmp_model), "thumb_png": str(d / tmp_thumb),
+                "size_m": asset.get("size_m") or 1.0, "rotate_z_deg": TRELLIS_FRONT_ROTATION_Z,
+                "name": slugify(asset.get("name", "model"), 40),
+            }, 0.85, 0.9 if old_rig else 1.0, "Finalisation (échelle, origine, miniature)")
+        except BaseException:  # failed or cancelled: the current model stays as it is, no leftovers
+            for f in (tmp_raw, tmp_model, tmp_thumb):
+                (d / f).unlink(missing_ok=True)
+            raise
+        # keep the previous version in the history, then put the new one in place
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        hist = d / "history"
+        hist.mkdir(exist_ok=True)
+        asset = self.lib.load(aid)
+        old = dict(asset["model"])
+        for f in {old.get("file"), old.get("static_file"), old.get("raw"), "thumb.png"} - {None}:
+            if (d / f).exists():
+                shutil.move(str(d / f), str(hist / f"{stamp}_{f}"))
+        old_lods = asset.get("lods") or []
+        for lod in old_lods:  # made from the previous surface: archived, to be made again
+            for f in (lod["file"], "raw_" + lod["file"]):
+                if (d / f).exists():
+                    shutil.move(str(d / f), str(hist / f"{stamp}_{f}"))
+        (d / tmp_raw).replace(d / "raw.glb")
+        (d / tmp_model).replace(d / "model.glb")
+        if (d / tmp_thumb).exists():
+            (d / tmp_thumb).replace(d / "thumb.png")
+        asset.setdefault("history", []).append(dict(old, archived=stamp))
+        model = dict(old, file="model.glb", raw="raw.glb", smooth=level, triangles=fin.get("triangles"),
+                     vertices=fin.get("vertices"), dimensions_m=fin.get("dimensions_m"),
+                     created=datetime.now().isoformat(timespec="seconds"))
+        model.pop("static_file", None)
+        asset.update(model=model, rig=None, lods=[])
+        if (d / "thumb.png").exists():
+            asset["thumbnail"] = "thumb.png"
+        self.lib.save(asset)
+        job.log(f"Surface lissée ({config.SMOOTH_LEVELS[level]}) : {fin.get('triangles')} triangles")
+        if old_lods:
+            job.log(f"{len(old_lods)} version(s) optimisée(s) rangée(s) dans history/ : à refaire sur la surface lissée")
+        if old_rig:  # the character was rigged: rig the new version with the same animations
+            from .rigging import rig
+            rig(self, job, aid, old_rig.get("animation_ids"), 0.9, 1.0)
+        return {"asset": self.public(aid)}
 
     # ================================================================== export
     def _auto_exports(self, job: Job, p: dict, lo: float = 0.95, hi: float = 1.0):
@@ -572,7 +661,7 @@ class Studio:
             job.check_cancel()
             try:
                 self._build_model(job, child["id"], chosen[i], p.get("quality"), seed + i, lo, lo + span,
-                                  label=f"3D : {it['name_fr']} ({i + 1}/{len(items)})")
+                                  label=f"3D : {it['name_fr']} ({i + 1}/{len(items)})", smooth=p.get("smooth"))
                 done.append({"asset_id": child["id"], "name": it["name_fr"], "count": it["count"],
                              "placement": it["placement"]})
             except Exception as e:

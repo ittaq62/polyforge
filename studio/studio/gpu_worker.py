@@ -506,7 +506,7 @@ class Worker:
     def op_i23d(self, image_path: str, out_glb: str, out_latent: str, seed: int = 0,
                 pipeline_type: str = "1024_cascade", steps: int | None = None, faces: int = 200_000,
                 texture: int = 2048, ss_params: dict | None = None, shape_params: dict | None = None,
-                tex_params: dict | None = None, max_num_tokens: int = 49152):
+                tex_params: dict | None = None, max_num_tokens: int = 49152, smooth: str = "none"):
         import numpy as np
         import torch
         from PIL import Image
@@ -540,13 +540,14 @@ class Worker:
         )
         del shape_slat, tex_slat
         torch.cuda.empty_cache()
-        info = self.op_extract(out_latent, out_glb, faces=faces, texture=texture, _lo=0.85)
+        info = self.op_extract(out_latent, out_glb, faces=faces, texture=texture, smooth=smooth, _lo=0.85)
         info["generation_seconds"] = round(gen_time, 1)
         info["resolution"] = int(res)
         return info
 
-    def op_extract(self, latent_path: str, out_glb: str, faces: int = 200_000, texture: int = 2048, _lo: float = 0.0):
-        """Latents -> textured mesh -> GLB (remesh, decimation, UV unwrap, PBR baking)."""
+    def op_extract(self, latent_path: str, out_glb: str, faces: int = 200_000, texture: int = 2048,
+                   smooth: str = "none", _lo: float = 0.0):
+        """Latents -> textured mesh -> GLB (remesh, decimation, UV unwrap, PBR baking, surface smoothing)."""
         import numpy as np
         import torch
         import o_voxel
@@ -585,6 +586,16 @@ class Worker:
                 remesh_project=0,
                 use_tqdm=False,
             )
+            if smooth and smooth != "none":
+                # only the vertex positions move (a few millimetres): UVs and baked textures stay valid
+                import trimesh
+                from studio.mesh_smooth import smooth_surface
+                t_s = time.time()
+                new_v, new_n = smooth_surface(np.asarray(glb.vertices), np.asarray(glb.faces), smooth)
+                if new_n is not None:
+                    glb = trimesh.Trimesh(vertices=new_v, faces=glb.faces, vertex_normals=new_n,
+                                          visual=glb.visual, process=False)
+                    self.log(f"[worker] Surface lissée ({smooth}) en {time.time() - t_s:.1f} s")
             Path(out_glb).parent.mkdir(parents=True, exist_ok=True)
             glb.export(out_glb)
             n_faces = int(len(glb.faces)) if hasattr(glb, "faces") else None

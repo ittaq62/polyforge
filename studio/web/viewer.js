@@ -115,11 +115,18 @@ export class Viewer {
     this.clear();
     const root = gltf.scene;
     let tris = 0, verts = 0;
+    // sharp textures at grazing angles (the default filtering blurs them along the view direction)
+    const aniso = this.renderer.capabilities.getMaxAnisotropy();
     root.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = true;
         o.receiveShadow = true;
         o.userData.origMaterial = o.material;
+        for (const m of [].concat(o.material)) {
+          for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap"]) {
+            if (m[k] && m[k].isTexture) { m[k].anisotropy = aniso; m[k].needsUpdate = true; }
+          }
+        }
         const g = o.geometry;
         verts += g.attributes.position.count;
         tris += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
@@ -178,6 +185,8 @@ export class Viewer {
     const s = this.key.shadow.camera;
     const r = radius * 2;
     s.left = -r; s.right = r; s.top = r; s.bottom = -r; s.near = 0.01; s.far = dist * 6;
+    // offset along the normal of about one shadow-map texel, whatever the size of the object: no self-shadow acne
+    this.key.shadow.normalBias = (2 * r / this.key.shadow.mapSize.x) * 1.5;
     this.key.position.copy(center).add(new THREE.Vector3(radius * 2, radius * 4, radius * 3));
     this.key.target.position.copy(center);
     this.key.target.updateMatrixWorld();

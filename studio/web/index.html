@@ -39,30 +39,12 @@
     <section class="tabpane" id="pane-text">
       <label class="field">
         <span>Décris ton modèle</span>
-        <textarea id="prompt" rows="5" maxlength="1200" placeholder="Ex : un coffre au trésor en bois sombre avec des renforts en fer forgé et des pièces d'or qui dépassent"></textarea>
+        <textarea id="prompt" rows="5" maxlength="2000" placeholder="Ex : un coffre au trésor en bois sombre avec des renforts en fer forgé et des pièces d'or qui dépassent"></textarea>
       </label>
 
       <div class="field">
         <span>Style</span>
         <div id="styleChips" class="chips"></div>
-      </div>
-
-      <div class="row2">
-        <label class="field">
-          <span>Variantes d'image</span>
-          <select id="variants">
-            <option value="1">1</option><option value="2">2</option><option value="3">3</option>
-            <option value="4" selected>4</option><option value="6">6</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Pose (personnages)</span>
-          <select id="pose">
-            <option value="auto" selected>Auto (A-pose)</option>
-            <option value="tpose">T-pose</option>
-            <option value="free">Libre</option>
-          </select>
-        </label>
       </div>
 
       <div class="field">
@@ -73,9 +55,27 @@
       <details class="advanced">
         <summary>Réglages avancés</summary>
         <div class="row2">
+          <label class="field">
+            <span>Images proposées</span>
+            <select id="variants">
+              <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+              <option value="4" selected>4</option><option value="6">6</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Pose (personnages)</span>
+            <select id="pose">
+              <option value="auto" selected>Auto (A-pose)</option>
+              <option value="tpose">T-pose</option>
+              <option value="free">Libre</option>
+            </select>
+          </label>
+        </div>
+        <div class="row2">
           <label class="field"><span>Graine (seed)</span><input id="seed" type="number" min="0" placeholder="aléatoire"></label>
           <label class="field"><span>Taille réelle (m)</span><input id="sizeM" type="number" min="0.01" step="0.01" placeholder="auto"></label>
         </div>
+        <label class="field"><span>Lissage des surfaces</span><select id="smooth" class="smooth-select"></select></label>
         <label class="check"><input id="enhance" type="checkbox" checked> Traduire et enrichir le prompt (LLM local)</label>
       </details>
 
@@ -103,6 +103,10 @@
         <span>Qualité 3D</span>
         <div id="qualitySegImg" class="segmented"></div>
       </div>
+      <details class="advanced">
+        <summary>Réglages avancés</summary>
+        <label class="field"><span>Lissage des surfaces</span><select id="smoothImg" class="smooth-select"></select></label>
+      </details>
       <div class="actions">
         <button id="btnImage" class="primary" disabled>Créer le modèle 3D</button>
       </div>
@@ -111,7 +115,7 @@
     <section class="tabpane hidden" id="pane-kit">
       <label class="field">
         <span>Décris la scène ou le lieu</span>
-        <textarea id="kitPrompt" rows="4" maxlength="1200" placeholder="Ex : la forge d'un forgeron médiéval avec une enclume, un foyer, des tonneaux et des outils"></textarea>
+        <textarea id="kitPrompt" rows="4" maxlength="2000" placeholder="Ex : la forge d'un forgeron médiéval avec une enclume, un foyer, des tonneaux et des outils"></textarea>
       </label>
       <div class="row2">
         <label class="field"><span>Nombre d'objets</span>
@@ -123,10 +127,14 @@
         <span>Qualité 3D</span>
         <div id="qualitySegKit" class="segmented"></div>
       </div>
+      <details class="advanced">
+        <summary>Réglages avancés</summary>
+        <label class="field"><span>Lissage des surfaces</span><select id="smoothKit" class="smooth-select"></select></label>
+      </details>
       <div class="actions">
         <button id="btnKit" class="primary">Générer le kit de décor</button>
       </div>
-      <p class="hint">L'IA découpe la scène en objets séparés au style cohérent, crée chacun en 3D puis les assemble dans une scène. Compte environ 3 min par objet en qualité Standard. Chaque objet reste aussi disponible seul dans la bibliothèque.<br>Pour un petit diorama d'un seul bloc, décris simplement le lieu dans « Texte &rarr; 3D ».</p>
+      <p class="hint">L'IA découpe la scène en objets séparés au style cohérent, crée chacun en 3D puis les assemble. Compte environ 3 min par objet en qualité Standard. Pour un petit diorama d'un seul bloc, décris simplement le lieu dans « Texte &rarr; 3D ».</p>
     </section>
   </aside>
 
@@ -207,7 +215,8 @@
     <div id="detailsBody" class="hidden">
       <input id="assetName" class="asset-name" maxlength="60" aria-label="Nom">
       <div class="asset-meta" id="assetMeta"></div>
-      <p class="asset-prompt" id="assetPrompt"></p>
+      <p class="asset-prompt clamp" id="assetPrompt"></p>
+      <button id="promptMore" class="link-btn hidden" type="button">Voir tout le prompt</button>
 
       <div class="card hidden" id="cardKit">
         <h3>Objets du kit</h3>
@@ -217,19 +226,35 @@
 
       <div class="card" id="cardExport">
         <h3>Exporter</h3>
-        <div class="export-grid" id="exportGrid"></div>
-        <div class="row2">
-          <label class="field"><span>Textures max</span>
-            <select id="texMax"><option value="0">Origine</option><option value="4096">4096</option><option value="2048">2048</option><option value="1024">1024</option><option value="512">512</option></select>
-          </label>
-          <label class="field"><span>Source</span><select id="exportSource"></select></label>
+        <div class="row-action">
+          <label class="field"><span>Format</span><select id="exportTarget"></select></label>
+          <button id="btnExport" class="primary">Exporter</button>
         </div>
-        <label class="field" id="printSizeField"><span>Impression : plus grand côté (mm)</span><input id="printSize" type="number" min="5" max="2000" value="100"></label>
+        <label class="field hidden" id="printSizeField"><span>Impression : plus grand côté (mm)</span><input id="printSize" type="number" min="5" max="2000" value="100"></label>
+        <details class="advanced inner">
+          <summary>Options d'export</summary>
+          <div class="row2">
+            <label class="field"><span>Textures max</span>
+              <select id="texMax"><option value="0">Origine</option><option value="4096">4096</option><option value="2048">2048</option><option value="1024">1024</option><option value="512">512</option></select>
+            </label>
+            <label class="field"><span>Source</span><select id="exportSource"></select></label>
+          </div>
+        </details>
         <div id="exportList" class="export-list"></div>
       </div>
 
-      <div class="card" id="cardLod">
-        <h3>Optimiser pour le jeu</h3>
+      <details class="card fold" id="cardSmooth">
+        <summary><h3>Lisser la surface</h3></summary>
+        <p class="muted small">Efface les petites ondulations qui donnent un aspect granuleux sous la lumière, surtout sur les matières brillantes. Les arêtes vives et les textures restent.</p>
+        <div class="row-action">
+          <label class="field"><span>Niveau</span><select id="smoothLevel"></select></label>
+          <button id="btnSmooth" class="secondary">Appliquer</button>
+        </div>
+        <p class="muted small" id="smoothInfo"></p>
+      </details>
+
+      <details class="card fold" id="cardLod">
+        <summary><h3>Optimiser pour le jeu</h3></summary>
         <p class="muted small">Recalcule un maillage plus léger avec des textures recuites (aucune perte d'alignement).</p>
         <div class="row2">
           <label class="field"><span>Faces</span>
@@ -241,22 +266,22 @@
         </div>
         <button id="btnLod" class="secondary full">Créer la version optimisée</button>
         <div id="lodList" class="lod-list"></div>
-      </div>
+      </details>
 
-      <div class="card" id="cardRetex">
-        <h3>Retexturer</h3>
+      <details class="card fold" id="cardRetex">
+        <summary><h3>Retexturer</h3></summary>
         <input id="retexPrompt" type="text" maxlength="300" placeholder="Ex : version rouillée et abîmée / en or massif">
         <button id="btnRetex" class="secondary full">Appliquer une nouvelle texture</button>
-      </div>
+      </details>
 
-      <div class="card" id="cardRig">
-        <h3>Riguer &amp; animer</h3>
+      <details class="card fold" id="cardRig">
+        <summary><h3>Riguer &amp; animer</h3></summary>
         <p class="muted small" id="rigInfo">Squelette humanoïde automatique + animations prêtes pour les moteurs de jeu.</p>
         <div id="rigState" class="rig-state hidden"></div>
         <div class="anim-tools"><button id="animAll" class="ghost small">Tout</button><button id="animNone" class="ghost small">Aucune</button><button id="animDefault" class="ghost small">Standard</button></div>
         <div id="animChecks" class="anim-checks"></div>
         <button id="btnRig" class="secondary full">Riguer et animer</button>
-      </div>
+      </details>
 
       <div class="card actions-card">
         <button id="btnRegen" class="ghost">Générer le 3D</button>

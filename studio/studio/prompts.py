@@ -13,20 +13,67 @@ SYSTEM = """You are the prompt engineer of a text-to-3D tool for video game asse
 The user describes ONE 3D asset, usually in French. Answer with ONE JSON object and nothing else, keys in this order:
 {
   "literal_en": "exact English translation of the request, every noun and adjective kept",
-  "details_en": "3 to 6 short comma-separated surface details: materials, colors, wear, ornaments",
+  "details_en": "3 to 6 short comma-separated surface details: materials, colors, finish, ornaments",
   "name_fr": "short natural French name, 1 to 5 words, correct French grammar (e.g. Chevalier en armure, Potion violette, Char d'assaut)",
   "category": "one of: character, creature, animal, prop, weapon, vehicle, building, furniture, nature, food, scene, other",
   "humanoid": true or false,
   "size_m": number
 }
 Rules:
-- literal_en is an exact translation: never drop, generalize or replace a word (elfique = elven, en bois = wooden, cerclé de fer = banded with iron, à chenilles = on caterpillar tracks, canon = cannon, lame = blade, garde = crossguard, coffre = chest, tonneau = barrel, socle = pedestal, char d'assaut = tank).
-- details_en only describes the surface of what literal_en already names (e.g. "weathered oak planks, rusty iron bands, brass lock"). It never adds parts or objects (no legs, arms, wheels, wings, weapons, heads, characters, background) and never contradicts literal_en.
+- For a short request, literal_en is an exact translation: never drop, generalize or replace a word (elfique = elven, en bois = wooden, cerclé de fer = banded with iron, à chenilles = on caterpillar tracks, canon = cannon, lame = blade, garde = crossguard, coffre = chest, tonneau = barrel, socle = pedestal, char d'assaut = tank).
+- For a long request (a detailed brief of several sentences or a list), literal_en is ONE faithful English description of the object itself, at most 100 words of short comma-separated phrases: keep every visible feature it lists (overall shape, parts, proportions, materials, colors, finish) and drop the instructions about the work itself (create, 3D model, render, production-ready, high quality, attention to detail, accurate geometry...).
+- details_en only describes the surface of what literal_en already names (e.g. "dark oak planks, black iron bands, brass lock"). It never adds parts or objects (no legs, arms, wheels, wings, weapons, heads, characters, background) and never contradicts literal_en.
+- After a long request, details_en has only 2 to 4 items that fill what the brief leaves open (for example the main color), without repeating it or contradicting it (a body with reflections or a high gloss stays glossy, never matte).
+- Surfaces are clean and new: details_en never adds wear, dirt, dust, rust, scratches, dents, stains, water drops or weathering, unless the request itself asks for an old, worn, dirty or damaged look.
 - No art style, background, camera, lighting or rendering words: they are added later.
 - If the user explicitly asks for a place, a scene or an environment (a tavern room, a forest clearing, a market stall, a small island...), use category "scene".
 humanoid is true only for a creature or character that stands on two legs with two arms (human, elf, orc, humanoid robot, skeleton...).
 size_m is the realistic real-world size in meters along the LONGEST dimension (sword 1.0, chest 0.8, human 1.75, house 10, car 4.5, tank 7, tree 8, coin 0.03, dragon 12, tavern room 8).
 """
+
+
+# A wear detail the user did not ask for ("subtle weathering", "dust"...) turns into specks and blotches in the
+# reference image, then into a grainy texture and a bumpy surface on the 3D model.
+_WEAR_DETAIL = re.compile(
+    r"weather|\bworn\b|\bwear\b|\bwear(?:ing|s)\b|dirt|dust|grim[ey]|\brust(?:y|ed|ing)?\b(?![- ](?:red|orange|brown|colou?red))|scratch|scuff|chipped|"
+    r"\bdent(?:s|ed)?\b|\bstain(?:s|ed)?\b|\bmud(?:dy)?\b|patina|\baged\b|damage|droplet|water (?:drop|spot)|"
+    r"raindrop|\bwet\b|faded|peeling|\bcrack(?:s|ed)?\b|grung|distress|tarnish|corro|soot|smudge|\bused\b|"
+    r"\bold[- ]", re.I)
+_WEAR_REQUEST = re.compile(
+    r"\bus(?:é|ée|és|ées|ee|ees)\b|rouill|vieux|vieil|ancien|antique|ab[iî]m|\bsale\b|poussi|patin|caboss|"
+    r"\bboue|d[ée]labr|endommag|\bcass[ée]e?s?\b|fissur|f[êe]l[ée]|[ée]rod|v[ée]tuste|apocalyp|abandonn|"
+    r"\bworn\b|\brust|\bold\b|\baged\b|dirt|weather|damage|grim[ey]|ancient|scratch|broken|crack|dust|\bmud|"
+    r"abandon|derelict|\bruin|decay|wreck|scrap", re.I)
+
+
+def _drop_unrequested_wear(details: str, user_prompt: str) -> str:
+    if not user_prompt or _WEAR_REQUEST.search(user_prompt):
+        return details
+    kept = [d for d in details.split(",") if d.strip() and not _WEAR_DETAIL.search(d)]
+    return ", ".join(d.strip() for d in kept)
+
+
+_GLOSS = re.compile(r"gloss|shiny|shine|reflect|lacquer|mirror[- ](?:finish|polish|shine)|polished|brillant|reflet|r[ée]fl[ée]chi|vernis|laqu", re.I)
+_MATTE = re.compile(r"\b(?:matte?|mats?|mates?|satin|satin[ée]e?s?)\b|\bflat\b(?=\s+(?:paint|finish|colou?r|coat|black|white|gr[ae]y))", re.I)
+_FINISH_ONLY = re.compile(r"^(?:finish|surface|paint|paintwork|look|texture|coating)?$", re.I)
+
+
+def _resolve_finish(details: str, literal: str, user_prompt: str) -> str:
+    """The small local LLM sometimes adds "matte paint" next to a glossy brief: the brief wins.
+    Only the finish word goes ("matte black paint" -> "black paint"), the color stays."""
+    items = [d.strip() for d in details.split(",") if d.strip()]
+    if not (_GLOSS.search(literal) or _GLOSS.search(user_prompt)):
+        return ", ".join(items)
+    if _MATTE.search(literal) or _MATTE.search(user_prompt):
+        return ", ".join(items)
+    out = []
+    for d in items:
+        if _MATTE.search(d):
+            d = re.sub(r"\s+", " ", _MATTE.sub("", d)).strip(" -")
+            if _FINISH_ONLY.match(d):
+                continue
+        out.append(d)
+    return ", ".join(out)
 
 
 def build_llm_request(user_prompt: str, style: str) -> str:
@@ -35,7 +82,7 @@ def build_llm_request(user_prompt: str, style: str) -> str:
     return f"Asset request: {user_prompt.strip()}{extra}"
 
 
-def parse_llm_json(text: str) -> dict | None:
+def parse_llm_json(text: str, user_prompt: str = "") -> dict | None:
     text = text.strip()
     text = re.sub(r"^```(?:json)?", "", text).strip()
     text = re.sub(r"```$", "", text).strip()
@@ -57,6 +104,11 @@ def parse_llm_json(text: str) -> dict | None:
         # unchanged, the model only adds surface details after it
         details = str(data.get("details_en", "")).strip().strip(",.")
         details = ", ".join(d.strip() for d in details.split(",") if d.strip())
+        details = _drop_unrequested_wear(details, user_prompt)
+        details = _resolve_finish(details, literal, user_prompt)
+        if len(literal.split()) > 60:  # long brief: the details only complete it
+            details = ", ".join(details.split(", ")[:4]) if details else ""
+        data["details_en"] = details
         data["subject_en"] = literal + (", " + details if details else "")
     if not str(data.get("subject_en", "")).strip():
         return None
@@ -69,7 +121,7 @@ def parse_llm_json(text: str) -> dict | None:
     except (TypeError, ValueError):
         data["size_m"] = 1.0
     data["name_fr"] = str(data.get("name_fr", "")).strip()[:60]
-    data["subject_en"] = " ".join(str(data["subject_en"]).split()[:80])
+    data["subject_en"] = " ".join(str(data["subject_en"]).split()[:130])
     if data["category"] == "scene" and "diorama" not in data["subject_en"].lower():
         data["subject_en"] = "compact diorama of " + data["subject_en"] + ", all elements grouped together"
     return data

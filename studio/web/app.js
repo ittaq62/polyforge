@@ -50,6 +50,7 @@ const state = {
   presets: null,
   style: "auto",
   quality: "standard",
+  smooth: "auto",       // surface smoothing for new models: auto (from the kind of object) or a fixed level
   assets: [],
   selected: null,       // full asset object
   selectedVariant: null,
@@ -93,6 +94,9 @@ function setQuality(q) {
   }
 }
 
+// null = let the studio choose from the kind of object
+const smoothParam = () => (state.smooth && state.smooth !== "auto" ? state.smooth : null);
+
 async function loadPresets() {
   state.presets = await api("/api/presets");
   state.quality = state.presets.default_quality;
@@ -107,14 +111,28 @@ async function loadPresets() {
     chips.append(c);
   }
   for (const id of ["qualitySeg", "qualitySegImg", "qualitySegVar", "qualitySegKit"]) buildSegmented($(id), state.quality, setQuality);
+  const levels = state.presets.smooth || {};
+  for (const sel of document.querySelectorAll(".smooth-select")) {
+    sel.append(el("option", { value: "auto", text: "Auto (selon l'objet)" }));
+    for (const [key, label] of Object.entries(levels)) sel.append(el("option", { value: key, text: label }));
+    sel.value = state.smooth;
+    sel.addEventListener("change", () => {
+      state.smooth = sel.value;
+      document.querySelectorAll(".smooth-select").forEach((x) => { x.value = state.smooth; });
+    });
+  }
+  for (const [key, label] of Object.entries(levels)) $("smoothLevel").append(el("option", { value: key, text: label }));
+  $("smoothLevel").value = "medium";
   const ks = $("kitStyle");
   for (const [key, label] of Object.entries(state.presets.styles)) ks.append(el("option", { value: key, text: label }));
-  const grid = $("exportGrid");
-  for (const [key, label] of Object.entries(state.presets.exports)) {
-    const b = el("button", { type: "button", class: "secondary", text: label });
-    b.addEventListener("click", () => doExport(key));
-    grid.append(b);
-  }
+  const target = $("exportTarget");
+  for (const [key, label] of Object.entries(state.presets.exports)) target.append(el("option", { value: key, text: label }));
+  const lastTarget = localStorage.getItem("polyforge.exportTarget");
+  if (lastTarget && state.presets.exports[lastTarget]) target.value = lastTarget;
+  const syncTarget = () => $("printSizeField").classList.toggle("hidden", target.value !== "print");
+  target.addEventListener("change", () => { localStorage.setItem("polyforge.exportTarget", target.value); syncTarget(); });
+  syncTarget();
+  $("btnExport").addEventListener("click", () => doExport(target.value));
   const anims = $("animChecks");
   anims.innerHTML = "";
   for (const a of state.presets.animations || []) {
@@ -191,10 +209,11 @@ async function onJobFinished(job, info) {
   if (job.status !== "done") { if (aid && state.selected?.id === aid) await selectAsset(aid, { keepView: true }); return; }
   if (info.kind === "concept") {
     await selectAsset(aid, { view: "variants" });
-  } else if (["model", "create", "image_to_3d", "retexture", "rig", "kit", "kit_layout"].includes(info.kind)) {
+  } else if (["model", "create", "image_to_3d", "retexture", "rig", "kit", "kit_layout", "smooth"].includes(info.kind)) {
     await selectAsset(aid, { view: "viewer", forceReload: true });
     toast(info.kind === "rig" ? "Personnage rigué et animé !" : info.kind === "kit" ? "Kit de décor prêt !"
-      : info.kind === "kit_layout" ? "Nouvelle disposition prête" : "Modèle 3D prêt !", "ok");
+      : info.kind === "kit_layout" ? "Nouvelle disposition prête" : info.kind === "smooth" ? "Surface lissée !"
+      : "Modèle 3D prêt !", "ok");
   } else if (info.kind === "export") {
     if (state.selected?.id === aid) await selectAsset(aid, { keepView: true });
     const files = job.result?.export?.files || [];
@@ -266,7 +285,7 @@ $("btnDirect").addEventListener("click", async () => {
     const job = await api("/api/create", { method: "POST", body: {
       prompt, style: state.style, quality: state.quality, variants: Math.min(4, +$("variants").value),
       pose: $("pose").value, seed: $("seed").value ? +$("seed").value : null, enhance: $("enhance").checked,
-      size_m: $("sizeM").value ? +$("sizeM").value : null,
+      size_m: $("sizeM").value ? +$("sizeM").value : null, smooth: smoothParam(),
     } });
     track(job, "create");
   } catch (e) { toast(e.message, "err"); }
@@ -278,7 +297,7 @@ $("btnKit").addEventListener("click", async () => {
   if (!prompt) { toast("Décris d'abord la scène", "err"); $("kitPrompt").focus(); return; }
   try {
     const job = await api("/api/kit", { method: "POST", body: {
-      prompt, style: $("kitStyle").value, quality: state.quality, count: +$("kitCount").value } });
+      prompt, style: $("kitStyle").value, quality: state.quality, count: +$("kitCount").value, smooth: smoothParam() } });
     track(job, "kit");
   } catch (e) { toast(e.message, "err"); }
 });
@@ -309,6 +328,7 @@ $("btnImage").addEventListener("click", async () => {
   fd.append("quality", state.quality);
   fd.append("size_m", $("imgSize").value || "1");
   fd.append("humanoid", $("imgHumanoid").checked);
+  if (smoothParam()) fd.append("smooth", smoothParam());
   try { track(await api("/api/upload-image", { method: "POST", body: fd }), "image_to_3d"); }
   catch (e) { toast(e.message, "err"); }
 });
@@ -342,7 +362,7 @@ async function buildModel() {
   if (!a || state.selectedVariant == null) return;
   try {
     const job = await api("/api/model", { method: "POST", body: { asset_id: a.id, variant: state.selectedVariant, quality: state.quality,
-      size_m: $("sizeM").value ? +$("sizeM").value : null } });
+      size_m: $("sizeM").value ? +$("sizeM").value : null, smooth: smoothParam() } });
     track(job, "model");
     showView("viewer");
   } catch (e) { toast(e.message, "err"); }
@@ -422,11 +442,20 @@ function renderDetails(a) {
   if (a.rig) tags.push(["Rigué", "ok"]);
   if (a.analysis?.category) tags.push([a.analysis.category]);
   for (const [t, k] of tags) meta.append(el("span", { class: "tag " + (k || ""), text: t }));
-  $("assetPrompt").textContent = a.prompt || "";
+  renderPrompt(a.prompt || "");
   const hasModel = !!a.model;
   const isKit = a.kind === "kit";
   $("cardExport").classList.toggle("hidden", !hasModel);
-  for (const id of ["cardLod", "cardRetex", "cardRig"]) $(id).classList.toggle("hidden", !hasModel || isKit);
+  for (const id of ["cardSmooth", "cardLod", "cardRetex", "cardRig"]) $(id).classList.toggle("hidden", !hasModel || isKit);
+  if (hasModel && !isKit) {
+    const levels = state.presets.smooth || {};
+    const cur = a.model.smooth || "none";
+    $("smoothInfo").textContent = a.model.retextured
+      ? "Ce modèle a été retexturé : le lissage se fait sur la texture d'origine (régénère le 3D pour lisser)."
+      : `Lissage actuel : ${(levels[cur] || cur).toLowerCase()}. Compte de 1 à 5 min selon la qualité.`
+        + ((a.lods || []).length ? " Les versions optimisées seront à refaire." : "");
+    $("btnSmooth").disabled = !!a.model.retextured;
+  }
   $("cardKit").classList.toggle("hidden", !isKit);
   if (isKit) renderKitItems(a);
   $("btnRegen").disabled = !a.variants.length;
@@ -437,14 +466,23 @@ function renderDetails(a) {
   if (a.model) src.append(el("option", { value: a.model.file, text: a.rig ? "Modèle rigué + animations" : "Modèle principal" }));
   if (a.model?.static_file) src.append(el("option", { value: a.model.static_file, text: "Modèle sans squelette" }));
   for (const l of a.lods || []) src.append(el("option", { value: l.file, text: `Optimisé ${l.faces_target.toLocaleString("fr-FR")} faces` }));
-  // exports list
+  // exports list: the latest one in full, the older ones folded away
   const list = $("exportList");
   list.innerHTML = "";
-  for (const e of (a.exports || []).slice().reverse()) {
+  const exportItem = (e) => {
     const item = el("div", { class: "export-item" }, el("b", { text: (state.presets.exports[e.target] || e.target) + (e.source && a.model && e.source !== a.model.file ? " (optimisé)" : "") }));
-    e.files.forEach((f, i) => item.append(el("a", { href: e.urls[i], download: f.split("/").pop(), text: f.split("/").pop() })));
+    const links = e.files.map((f, i) => el("a", { href: e.urls[i], download: f.split("/").pop(), text: f.split("/").pop() }));
+    if (links.length <= 2) item.append(...links);
+    else item.append(links[0], el("details", { class: "files-more" }, el("summary", { text: `+ ${links.length - 1} autres fichiers (textures...)` }), ...links.slice(1)));
     for (const n of e.notes || []) item.append(el("div", { class: "note", text: n }));
-    list.append(item);
+    return item;
+  };
+  const exps = (a.exports || []).slice().reverse();
+  if (exps.length) list.append(exportItem(exps[0]));
+  if (exps.length > 1) {
+    const older = el("details", { class: "advanced inner older-exports" }, el("summary", { text: `Exports précédents (${exps.length - 1})` }));
+    for (const e of exps.slice(1)) older.append(exportItem(e));
+    list.append(older);
   }
   // lods
   const lods = $("lodList");
@@ -472,6 +510,20 @@ function renderDetails(a) {
   }
   state.rigDefaultsFor = a.id;
 }
+
+function renderPrompt(text) {
+  const p = $("assetPrompt"), more = $("promptMore");
+  p.textContent = text;
+  p.classList.add("clamp");
+  more.textContent = "Voir tout le prompt";
+  // only offer "see all" when the text is really cut
+  requestAnimationFrame(() => more.classList.toggle("hidden", p.scrollHeight <= p.clientHeight + 2));
+}
+$("promptMore").addEventListener("click", () => {
+  const p = $("assetPrompt");
+  const open = p.classList.toggle("clamp");
+  $("promptMore").textContent = open ? "Voir tout le prompt" : "Réduire";
+});
 
 function renderKitItems(a) {
   const box = $("kitItems");
@@ -516,6 +568,12 @@ $("btnLod").addEventListener("click", async () => {
   catch (e) { toast(e.message, "err"); }
 });
 
+$("btnSmooth").addEventListener("click", async () => {
+  const a = state.selected; if (!a?.model) return;
+  try { track(await api(`/api/assets/${a.id}/smooth`, { method: "POST", body: { level: $("smoothLevel").value } }), "smooth"); }
+  catch (e) { toast(e.message, "err"); }
+});
+
 $("btnRetex").addEventListener("click", async () => {
   const a = state.selected; if (!a?.model) return;
   const prompt = $("retexPrompt").value.trim();
@@ -542,7 +600,8 @@ $("btnRig").addEventListener("click", async () => {
 $("btnRegen").addEventListener("click", async () => {
   const a = state.selected; if (!a) return;
   try {
-    const job = await api("/api/model", { method: "POST", body: { asset_id: a.id, variant: a.chosen_variant ?? 0, quality: state.quality } });
+    const job = await api("/api/model", { method: "POST", body: { asset_id: a.id, variant: a.chosen_variant ?? 0, quality: state.quality,
+      smooth: smoothParam() } });
     track(job, "model");
   } catch (e) { toast(e.message, "err"); }
 });

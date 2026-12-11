@@ -125,6 +125,15 @@ IMAGE_SUFFIX_CHARACTER = (
     "plain pure white background, soft even studio lighting, no ground shadow, no text, high detail"
 )
 
+# ---------------------------------------------------------------- surface smoothing
+# Feature-preserving smoothing of the final mesh (mesh_smooth.py): removes the small ripples that a glossy
+# material turns into wavy, grainy-looking reflections, and keeps creases and sharp edges.
+SMOOTH_LEVELS = {"none": "Aucun", "light": "Léger", "medium": "Moyen", "strong": "Fort"}
+# "auto": hard-surface objects get more smoothing than organic ones, whose small relief is real detail
+SMOOTH_AUTO = {"vehicle": "medium", "building": "medium", "furniture": "medium", "weapon": "medium",
+               "prop": "medium"}
+SMOOTH_AUTO_DEFAULT = "light"
+
 # ---------------------------------------------------------------- export targets
 EXPORT_TARGETS = {
     "glb": {"label": "GLB (universel)"},

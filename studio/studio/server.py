@@ -67,6 +67,7 @@ class ModelReq(BaseModel):
     quality: str = config.DEFAULT_QUALITY
     seed: int | None = None
     size_m: float | None = None
+    smooth: str | None = None  # surface smoothing: none / light / medium / strong, None = auto
     export_targets: list[str] | None = None
     export_options: dict | None = None
     output_dir: str | None = None
@@ -82,6 +83,7 @@ class CreateReq(BaseModel):
     enhance: bool = True
     image_prompt: str | None = None
     size_m: float | None = None
+    smooth: str | None = None
     overrides: dict | None = None
     export_targets: list[str] | None = None
     export_options: dict | None = None
@@ -95,6 +97,7 @@ class KitReq(BaseModel):
     count: int = Field(5, ge=2, le=8)
     variants: int = Field(2, ge=1, le=4)
     seed: int | None = None
+    smooth: str | None = None
     export_targets: list[str] | None = None
     export_options: dict | None = None
     output_dir: str | None = None
@@ -109,6 +112,7 @@ class ImageReq(BaseModel):
     seed: int | None = None
     size_m: float | None = 1.0
     humanoid: bool = False
+    smooth: str | None = None
     export_targets: list[str] | None = None
     export_options: dict | None = None
     output_dir: str | None = None
@@ -125,6 +129,10 @@ class RetextureReq(BaseModel):
     quality: str | None = None
     seed: int | None = None
     enhance: bool = True
+
+
+class SmoothReq(BaseModel):
+    level: str = "medium"
 
 
 class LodReq(BaseModel):
@@ -181,6 +189,7 @@ def presets():
         "styles": {k: v["label"] for k, v in config.STYLE_PRESETS.items()},
         "exports": {k: v["label"] for k, v in config.EXPORT_TARGETS.items()},
         "animations": _animation_list(),
+        "smooth": config.SMOOTH_LEVELS,
         "default_quality": config.DEFAULT_QUALITY,
         "default_style": config.DEFAULT_STYLE,
     }
@@ -240,7 +249,8 @@ def image_to_3d(req: ImageReq):
 @app.post("/api/upload-image")
 async def upload_image(file: UploadFile = File(...), name: str = Form("Image importée"), prompt: str = Form(""),
                        cleanup: bool = Form(False), quality: str = Form(config.DEFAULT_QUALITY),
-                       size_m: float = Form(1.0), humanoid: bool = Form(False), seed: int | None = Form(None)):
+                       size_m: float = Form(1.0), humanoid: bool = Form(False), seed: int | None = Form(None),
+                       smooth: str | None = Form(None)):
     suffix = Path(file.filename or "image.png").suffix.lower() or ".png"
     if suffix not in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
         raise HTTPException(400, "Formats acceptés : PNG, JPG, WEBP, BMP")
@@ -250,7 +260,7 @@ async def upload_image(file: UploadFile = File(...), name: str = Form("Image imp
     with os.fdopen(fd, "wb") as f:
         shutil.copyfileobj(file.file, f)
     req = ImageReq(image_path=tmp, name=name, prompt=prompt, cleanup=cleanup, quality=quality, size_m=size_m,
-                   humanoid=humanoid, seed=seed)
+                   humanoid=humanoid, seed=seed, smooth=smooth or None)
     return _job_response(get_studio().jobs.submit("image_to_3d", req.model_dump(), name[:60]))
 
 
@@ -341,6 +351,15 @@ def lod(asset_id: str, req: LodReq):
     _asset_or_404(asset_id)
     return _job_response(get_studio().jobs.submit("lod", {"asset_id": asset_id, **req.model_dump()},
                                                   f"Optimisation {req.faces} faces"))
+
+
+@app.post("/api/assets/{asset_id}/smooth")
+def smooth(asset_id: str, req: SmoothReq):
+    _asset_or_404(asset_id)
+    if req.level not in config.SMOOTH_LEVELS:
+        raise HTTPException(400, f"Niveau de lissage inconnu : {req.level}")
+    return _job_response(get_studio().jobs.submit("smooth", {"asset_id": asset_id, **req.model_dump()},
+                                                  f"Lissage de la surface ({config.SMOOTH_LEVELS[req.level].lower()})"))
 
 
 @app.post("/api/assets/{asset_id}/rig")
