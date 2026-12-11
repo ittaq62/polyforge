@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polyforge</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 29 9v14l-13 7-13-7V9z' fill='%237c5cff'/%3E%3Cpath d='M16 16 29 9M16 16 3 9M16 16v14' stroke='%23fff' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "/static/vendor/three/build/three.module.js",
+  "three/addons/": "/static/vendor/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M16 2 29 9v14l-13 7-13-7V9z" fill="var(--accent)"/><path d="M16 16 29 9M16 16 3 9M16 16v14" stroke="#fff" stroke-width="1.6" fill="none"/></svg>
+    <span>Polyforge</span>
+    <small>local &middot; gratuit</small>
+  </div>
+  <div class="top-status">
+    <span id="queueInfo" class="muted"></span>
+    <span id="gpuPill" class="pill" title="État du processus GPU">GPU : &hellip;</span>
+    <button id="unloadBtn" class="ghost small" title="Libère la mémoire de la carte graphique (pour jouer ou lancer Blender)">Libérer la VRAM</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ============================================================ LEFT: create -->
+  <aside class="panel left">
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="text" role="tab">Texte &rarr; 3D</button>
+      <button class="tab" data-tab="image" role="tab">Image &rarr; 3D</button>
+      <button class="tab" data-tab="kit" role="tab">Scène</button>
+    </div>
+
+    <section class="tabpane" id="pane-text">
+      <label class="field">
+        <span>Décris ton modèle</span>
+        <textarea id="prompt" rows="5" maxlength="1200" placeholder="Ex : un coffre au trésor en bois sombre avec des renforts en fer forgé et des pièces d'or qui dépassent"></textarea>
+      </label>
+
+      <div class="field">
+        <span>Style</span>
+        <div id="styleChips" class="chips"></div>
+      </div>
+
+      <div class="row2">
+        <label class="field">
+          <span>Variantes d'image</span>
+          <select id="variants">
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+            <option value="4" selected>4</option><option value="6">6</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Pose (personnages)</span>
+          <select id="pose">
+            <option value="auto" selected>Auto (A-pose)</option>
+            <option value="tpose">T-pose</option>
+            <option value="free">Libre</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="field">
+        <span>Qualité 3D</span>
+        <div id="qualitySeg" class="segmented"></div>
+      </div>
+
+      <details class="advanced">
+        <summary>Réglages avancés</summary>
+        <div class="row2">
+          <label class="field"><span>Graine (seed)</span><input id="seed" type="number" min="0" placeholder="aléatoire"></label>
+          <label class="field"><span>Taille réelle (m)</span><input id="sizeM" type="number" min="0.01" step="0.01" placeholder="auto"></label>
+        </div>
+        <label class="check"><input id="enhance" type="checkbox" checked> Traduire et enrichir le prompt (LLM local)</label>
+      </details>
+
+      <div class="actions">
+        <button id="btnConcept" class="primary">Générer les images</button>
+        <button id="btnDirect" class="secondary" title="Choisit automatiquement la meilleure image et lance la 3D">Tout générer d'un coup</button>
+      </div>
+      <p class="hint">Étape 1 : des images de référence. Étape 2 : tu choisis la meilleure et le studio la transforme en modèle 3D texturé (PBR).</p>
+    </section>
+
+    <section class="tabpane hidden" id="pane-image">
+      <label id="drop" class="dropzone">
+        <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
+        <img id="dropPreview" alt="" hidden>
+        <span id="dropText">Glisse une image ici ou clique pour choisir<br><small>photo, dessin, concept art&hellip; un seul objet de préférence</small></span>
+      </label>
+      <label class="field"><span>Nom</span><input id="imgName" type="text" maxlength="60" placeholder="Ex : Robot de combat"></label>
+      <label class="check"><input id="imgCleanup" type="checkbox"> Nettoyer l'image avec l'IA (fond blanc, rendu 3D) &mdash; conseillé pour les photos et dessins</label>
+      <label class="field"><span>Précisions pour le nettoyage (optionnel)</span><input id="imgPrompt" type="text" maxlength="300" placeholder="Ex : garder les couleurs rouge et or"></label>
+      <div class="row2">
+        <label class="field"><span>Taille réelle (m)</span><input id="imgSize" type="number" min="0.01" step="0.01" value="1"></label>
+        <label class="check tight"><input id="imgHumanoid" type="checkbox"> Personnage humanoïde</label>
+      </div>
+      <div class="field">
+        <span>Qualité 3D</span>
+        <div id="qualitySegImg" class="segmented"></div>
+      </div>
+      <div class="actions">
+        <button id="btnImage" class="primary" disabled>Créer le modèle 3D</button>
+      </div>
+    </section>
+
+    <section class="tabpane hidden" id="pane-kit">
+      <label class="field">
+        <span>Décris la scène ou le lieu</span>
+        <textarea id="kitPrompt" rows="4" maxlength="1200" placeholder="Ex : la forge d'un forgeron médiéval avec une enclume, un foyer, des tonneaux et des outils"></textarea>
+      </label>
+      <div class="row2">
+        <label class="field"><span>Nombre d'objets</span>
+          <select id="kitCount"><option value="3">3</option><option value="4">4</option><option value="5" selected>5</option><option value="6">6</option><option value="8">8</option></select>
+        </label>
+        <label class="field"><span>Style</span><select id="kitStyle"></select></label>
+      </div>
+      <div class="field">
+        <span>Qualité 3D</span>
+        <div id="qualitySegKit" class="segmented"></div>
+      </div>
+      <div class="actions">
+        <button id="btnKit" class="primary">Générer le kit de décor</button>
+      </div>
+      <p class="hint">L'IA découpe la scène en objets séparés au style cohérent, crée chacun en 3D puis les assemble dans une scène. Compte environ 3 min par objet en qualité Standard. Chaque objet reste aussi disponible seul dans la bibliothèque.<br>Pour un petit diorama d'un seul bloc, décris simplement le lieu dans « Texte &rarr; 3D ».</p>
+    </section>
+  </aside>
+
+  <!-- ============================================================ CENTER: viewer / variants -->
+  <section class="stage">
+    <div id="viewerWrap" class="viewer-wrap">
+      <canvas id="viewer"></canvas>
+      <div class="viewer-toolbar" id="viewerToolbar">
+        <div class="seg small" id="renderModes">
+          <button data-mode="pbr" class="active" title="Matériaux PBR">Texturé</button>
+          <button data-mode="clay" title="Forme seule">Argile</button>
+          <button data-mode="wire" title="Maillage">Fil de fer</button>
+          <button data-mode="albedo" title="Couleur de base sans lumière">Couleur</button>
+          <button data-mode="normal" title="Normales">Normales</button>
+        </div>
+        <div class="seg small">
+          <button id="btnRotate" title="Rotation automatique">&#x27F3;</button>
+          <button id="btnGrid" class="active" title="Sol et grille">&#x25A6;</button>
+          <button id="btnLight" title="Éclairage">&#9788;</button>
+          <button id="btnBg" title="Fond">&#9680;</button>
+          <button id="btnShot" title="Capture d'écran">&#x1F4F7;</button>
+          <button id="btnFull" title="Plein écran">&#x26F6;</button>
+        </div>
+      </div>
+      <div class="viewer-stats" id="viewerStats"></div>
+      <div class="anim-bar hidden" id="animBar">
+        <select id="animSelect"></select>
+        <button id="animPlay" class="small" title="Pause / lecture">&#10073;&#10073;</button>
+        <button id="animSkel" class="small" title="Afficher le squelette">Os</button>
+      </div>
+      <div class="empty-state" id="emptyState">
+        <h2>Crée ton premier modèle 3D</h2>
+        <p>Écris ce que tu veux à gauche, choisis un style et lance la génération.<br>Tout tourne sur ta carte graphique, gratuitement.</p>
+        <div class="examples" id="examples"></div>
+      </div>
+    </div>
+
+    <div id="variantsView" class="variants-view hidden">
+      <div class="variants-head">
+        <div>
+          <h2 id="variantsTitle">Choisis une image de référence</h2>
+          <p class="muted">Le modèle 3D reprendra la forme et les couleurs de l'image choisie. Un objet entier, bien visible, donne les meilleurs résultats.</p>
+        </div>
+        <div class="variants-actions">
+          <button id="btnMoreVariants" class="secondary">+ Autres variantes</button>
+        </div>
+      </div>
+      <div id="variantsGrid" class="variants-grid"></div>
+      <details class="advanced image-prompt">
+        <summary>Prompt de l'image (anglais, modifiable)</summary>
+        <textarea id="imagePrompt" rows="3"></textarea>
+        <button id="btnRegenPrompt" class="secondary small">Régénérer avec ce prompt</button>
+      </details>
+      <div class="variants-footer">
+        <div class="field inline"><span>Qualité</span><div id="qualitySegVar" class="segmented"></div></div>
+        <button id="btnBuild" class="primary" disabled>Générer le modèle 3D</button>
+      </div>
+    </div>
+
+    <div id="jobOverlay" class="job-overlay hidden">
+      <div class="job-card">
+        <div class="job-title" id="jobTitle">Génération&hellip;</div>
+        <div class="job-stage" id="jobStage"></div>
+        <div class="bar"><div id="jobBar"></div></div>
+        <div class="job-meta"><span id="jobPct">0 %</span><span id="jobTime"></span></div>
+        <div class="job-buttons">
+          <button id="jobLogsBtn" class="ghost small">Détails</button>
+          <button id="jobCancel" class="ghost small danger">Annuler</button>
+        </div>
+        <pre id="jobLogs" class="logs hidden"></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ RIGHT: details -->
+  <aside class="panel right" id="details">
+    <div class="details-empty muted" id="detailsEmpty">Sélectionne une création dans la bibliothèque.</div>
+    <div id="detailsBody" class="hidden">
+      <input id="assetName" class="asset-name" maxlength="60" aria-label="Nom">
+      <div class="asset-meta" id="assetMeta"></div>
+      <p class="asset-prompt" id="assetPrompt"></p>
+
+      <div class="card hidden" id="cardKit">
+        <h3>Objets du kit</h3>
+        <div id="kitItems" class="kit-items"></div>
+        <button id="btnLayout" class="secondary full">Nouvelle disposition</button>
+      </div>
+
+      <div class="card" id="cardExport">
+        <h3>Exporter</h3>
+        <div class="export-grid" id="exportGrid"></div>
+        <div class="row2">
+          <label class="field"><span>Textures max</span>
+            <select id="texMax"><option value="0">Origine</option><option value="4096">4096</option><option value="2048">2048</option><option value="1024">1024</option><option value="512">512</option></select>
+          </label>
+          <label class="field"><span>Source</span><select id="exportSource"></select></label>
+        </div>
+        <label class="field" id="printSizeField"><span>Impression : plus grand côté (mm)</span><input id="printSize" type="number" min="5" max="2000" value="100"></label>
+        <div id="exportList" class="export-list"></div>
+      </div>
+
+      <div class="card" id="cardLod">
+        <h3>Optimiser pour le jeu</h3>
+        <p class="muted small">Recalcule un maillage plus léger avec des textures recuites (aucune perte d'alignement).</p>
+        <div class="row2">
+          <label class="field"><span>Faces</span>
+            <select id="lodFaces"><option>2000</option><option>5000</option><option selected>10000</option><option>20000</option><option>50000</option><option>100000</option></select>
+          </label>
+          <label class="field"><span>Textures</span>
+            <select id="lodTex"><option>512</option><option selected>1024</option><option>2048</option></select>
+          </label>
+        </div>
+        <button id="btnLod" class="secondary full">Créer la version optimisée</button>
+        <div id="lodList" class="lod-list"></div>
+      </div>
+
+      <div class="card" id="cardRetex">
+        <h3>Retexturer</h3>
+        <input id="retexPrompt" type="text" maxlength="300" placeholder="Ex : version rouillée et abîmée / en or massif">
+        <button id="btnRetex" class="secondary full">Appliquer une nouvelle texture</button>
+      </div>
+
+      <div class="card" id="cardRig">
+        <h3>Riguer &amp; animer</h3>
+        <p class="muted small" id="rigInfo">Squelette humanoïde automatique + animations prêtes pour les moteurs de jeu.</p>
+        <div id="rigState" class="rig-state hidden"></div>
+        <div class="anim-tools"><button id="animAll" class="ghost small">Tout</button><button id="animNone" class="ghost small">Aucune</button><button id="animDefault" class="ghost small">Standard</button></div>
+        <div id="animChecks" class="anim-checks"></div>
+        <button id="btnRig" class="secondary full">Riguer et animer</button>
+      </div>
+
+      <div class="card actions-card">
+        <button id="btnRegen" class="ghost">Générer le 3D</button>
+        <button id="btnVariantsOf" class="ghost">Voir les images</button>
+        <button id="btnFolder" class="ghost">Ouvrir le dossier</button>
+        <button id="btnDelete" class="ghost danger">Supprimer</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<!-- ============================================================ BOTTOM: library -->
+<footer class="library" id="library">
+  <div class="library-head">
+    <h3>Bibliothèque <span id="libCount" class="muted"></span></h3>
+    <input id="libSearch" type="search" placeholder="Rechercher&hellip;">
+    <button id="libToggle" class="ghost small" title="Réduire / agrandir">&#9662;</button>
+  </div>
+  <div id="libGrid" class="library-grid"></div>
+</footer>
+
+<div id="toast" class="toast hidden" role="status"></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

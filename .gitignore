@@ -1,0 +1,20 @@
+# Installed by Installer.bat (portable engines and AI models, about 47 GB)
+/engines/
+/models/*
+!/models/animations/
+/models/animations/_src/
+
+# Your creations and the server logs
+/library/
+/logs/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# System and editor files
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
